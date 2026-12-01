@@ -20,14 +20,12 @@ jobs:
 
           root = os.getcwd()
 
-          # 1. Extract any ZIP uploaded to root
           for item in os.listdir(root):
               if item.lower().endswith(".zip") and os.path.isfile(item):
                   print(f"Extracting {item}...")
                   with zipfile.ZipFile(item, "r") as zf:
                       zf.extractall(root)
 
-          # 2. Locate settings.gradle.kts or settings.gradle
           proj_dir = None
           for dirpath, dirnames, filenames in os.walk(root):
               if ".git" in dirpath or ".github" in dirpath:
@@ -39,9 +37,6 @@ jobs:
           if not proj_dir:
               raise RuntimeError("settings.gradle.kts nahi mila! Apni project ZIP check karein.")
 
-          print(f"Project root found at: {proj_dir}")
-
-          # 3. Fix folder names with trailing spaces (e.g. 'drawable ' -> 'drawable')
           for dirpath, dirnames, filenames in os.walk(proj_dir, topdown=False):
               for d in dirnames:
                   stripped = d.strip()
@@ -52,14 +47,11 @@ jobs:
                       for f in os.listdir(old_p):
                           shutil.move(os.path.join(old_p, f), os.path.join(new_p, f))
                       os.rmdir(old_p)
-                      print(f"Fixed folder name: '{d}' -> '{stripped}'")
 
-          # 4. Remove stale local.properties or build folders
           lp = os.path.join(proj_dir, "local.properties")
           if os.path.exists(lp):
               os.remove(lp)
 
-          # 5. Clean accidental markdown fences or BOM in .kt/.kts/.xml files
           for dirpath, _, filenames in os.walk(proj_dir):
               for fn in filenames:
                   if fn.endswith((".kt", ".kts", ".xml", ".properties")):
@@ -73,30 +65,11 @@ jobs:
                       with open(fp, "w", encoding="utf-8", newline="\n") as f:
                           f.write("\n".join(lines) + "\n")
 
-          # 6. Fix icon format (convert WebP/JPEG renamed as .png into real PNG & remove duplicate xml)
           res_dir = os.path.join(proj_dir, "app", "src", "main", "res")
           if os.path.isdir(res_dir):
               for dirpath, _, filenames in os.walk(res_dir):
                   if "ic_airtalk_icon.png" in filenames and "ic_airtalk_icon.xml" in filenames:
                       os.remove(os.path.join(dirpath, "ic_airtalk_icon.xml"))
-                      print("Removed duplicate ic_airtalk_icon.xml")
-                  for fn in filenames:
-                      if fn.lower().endswith(".png"):
-                          img_path = os.path.join(dirpath, fn)
-                          tmp_png = img_path + ".fixed.png"
-                          try:
-                              subprocess.run(["python3", "-c", f"""
-          from PIL import Image
-          im = Image.open(r'{img_path}').convert('RGBA')
-          im = im.resize((512, 512))
-          im.save(r'{tmp_png}', 'PNG')
-          """], check=True)
-                              os.replace(tmp_png, img_path)
-                              print(f"Verified/converted valid PNG: {fn}")
-                          except Exception as e:
-                              if os.path.exists(tmp_png):
-                                  os.remove(tmp_png)
-                              print(f"Image check skipped for {fn}: {e}")
 
           with open("PROJECT_PATH.txt", "w") as out:
               out.write(proj_dir)
@@ -119,7 +92,6 @@ jobs:
                           p = os.path.join(dirpath, fn)
                           im = Image.open(p).convert("RGBA").resize((512, 512))
                           im.save(p, "PNG")
-                          print("Converted to true 512x512 PNG:", p)
           EOF
 
       - name: Set up JDK 17
@@ -137,7 +109,11 @@ jobs:
         run: |
           PROJ_DIR=$(cat PROJECT_PATH.txt)
           cd "$PROJ_DIR"
-          gradle assembleDebug --no-daemon --stacktrace
+          gradle assembleDebug --no-daemon > build_log.txt 2>&1 || {
+            echo "========== ASLI ERROR YAHAN HAI =========="
+            grep -E "FAILURE:|What went wrong:|e: |error:|Execution failed" -A 4 build_log.txt | head -n 45
+            exit 1
+          }
 
       - name: Prepare APK Artifact
         run: |
