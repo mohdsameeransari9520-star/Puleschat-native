@@ -2,166 +2,85 @@ name: Build AirTalk Local APK
 
 on:
   push:
-    branches: [ main, master ]
+    branches:
+      - main
+      - master
   workflow_dispatch:
 
 jobs:
-  build-apk:
+  build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout code
         uses: actions/checkout@v4
-
-      - name: Extract ZIP and Apply Neon XML Logo
-        run: |
-          python3 - << 'EOF'
-          import os, re, zipfile, shutil
-
-          root = os.getcwd()
-
-          for item in os.listdir(root):
-              if item.lower().endswith(".zip") and os.path.isfile(item):
-                  print(f"Extracting {item}...")
-                  with zipfile.ZipFile(item, "r") as zf:
-                      zf.extractall(root)
-
-          proj_dir = None
-          for dirpath, dirnames, filenames in os.walk(root):
-              if ".git" in dirpath or ".github" in dirpath:
-                  continue
-              if "settings.gradle.kts" in filenames or "settings.gradle" in filenames:
-                  proj_dir = dirpath
-                  break
-
-          if not proj_dir:
-              raise RuntimeError("settings.gradle.kts nahi mila! Apni project ZIP check karein.")
-
-          # Clean folder names with accidental spaces (e.g. 'drawable ' -> 'drawable')
-          for dirpath, dirnames, filenames in os.walk(proj_dir, topdown=False):
-              for d in dirnames:
-                  stripped = d.strip()
-                  if d != stripped and stripped:
-                      old_p = os.path.join(dirpath, d)
-                      new_p = os.path.join(dirpath, stripped)
-                      os.makedirs(new_p, exist_ok=True)
-                      for f in os.listdir(old_p):
-                          shutil.move(os.path.join(old_p, f), os.path.join(new_p, f))
-                      os.rmdir(old_p)
-
-          lp = os.path.join(proj_dir, "local.properties")
-          if os.path.exists(lp):
-              os.remove(lp)
-
-          # Clean accidental markdown fences or BOM
-          for dirpath, _, filenames in os.walk(proj_dir):
-              for fn in filenames:
-                  if fn.endswith((".kt", ".kts", ".xml", ".properties")):
-                      fp = os.path.join(dirpath, fn)
-                      with open(fp, "r", encoding="utf-8-sig", errors="ignore") as f:
-                          lines = f.read().splitlines()
-                      while lines and lines[0].strip().startswith("```"):
-                          lines.pop(0)
-                      while lines and lines[-1].strip().startswith("```"):
-                          lines.pop()
-                      with open(fp, "w", encoding="utf-8", newline="\n") as f:
-                          f.write("\n".join(lines) + "\n")
-
-          # Fix AndroidManifest.xml icon reference to @drawable/ic_airtalk_icon
-          manifest_path = os.path.join(proj_dir, "app", "src", "main", "AndroidManifest.xml")
-          if os.path.exists(manifest_path):
-              with open(manifest_path, "r", encoding="utf-8") as f:
-                  m_text = f.read()
-              m_text = re.sub(r'(?:@?android:)?@?drawable/ic_airtalk_icon(?:\.png|\.xml)?', '@drawable/ic_airtalk_icon', m_text)
-              with open(manifest_path, "w", encoding="utf-8", newline="\n") as f:
-                  f.write(m_text)
-
-          # Replace any broken PNG icon with pure Neon Vector XML icon
-          drawable_dir = os.path.join(proj_dir, "app", "src", "main", "res", "drawable")
-          os.makedirs(drawable_dir, exist_ok=True)
-          for old_icon in ["ic_airtalk_icon.png", "ic_airtalk_icon.jpg", "ic_airtalk_icon.jpeg", "ic_airtalk_icon.webp"]:
-              old_path = os.path.join(drawable_dir, old_icon)
-              if os.path.exists(old_path):
-                  os.remove(old_path)
-
-          xml_icon = """<?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:aapt="http://schemas.android.com/aapt"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <path android:pathData="M0,0h108v108h-108z">
-        <aapt:attr name="android:fillColor">
-            <gradient android:startX="0" android:startY="0" android:endX="108" android:endY="108" android:type="linear">
-                <item android:offset="0.0" android:color="#FF06122B" />
-                <item android:offset="0.5" android:color="#FF0A254D" />
-                <item android:offset="1.0" android:color="#FF041326" />
-            </gradient>
-        </aapt:attr>
-    </path>
-    <path android:pathData="M54,10A44,44 0 1,1 53.9,10Z" android:strokeWidth="1.5" android:strokeColor="#661D4ED8" android:fillColor="#00000000" />
-    <path android:pathData="M23,44A26,26 0 0,1 49,18" android:strokeWidth="3.2" android:strokeColor="#FF22D3EE" android:strokeLineCap="round" android:fillColor="#00000000" />
-    <path android:pathData="M29,44A20,20 0 0,1 49,24" android:strokeWidth="3.2" android:strokeColor="#FF38BDF8" android:strokeLineCap="round" android:fillColor="#00000000" />
-    <path android:pathData="M35,44A14,14 0 0,1 49,30" android:strokeWidth="3.2" android:strokeColor="#FF34D399" android:strokeLineCap="round" android:fillColor="#00000000" />
-    <path android:pathData="M47,39A3,3 0 1,1 46.9,39Z" android:fillColor="#FF22D3EE" />
-    <path android:pathData="M56,19h14c2.2,0 4,1.8 4,4v7c0,2.2 -1.8,4 -4,4h-7l-5,4v-4h-2c-2.2,0 -4,-1.8 -4,-4v-7c0,-2.2 1.8,-4 4,-4z" android:strokeWidth="2.6" android:strokeColor="#FF22D3EE" android:strokeLineJoin="round" android:fillColor="#00000000" />
-    <group android:pivotX="60" android:pivotY="54" android:rotation="14">
-        <path android:pathData="M65.7,27L65.7,27c1,0 1.8,0.8 1.8,1.8v7.4c0,1 -0.8,1.8 -1.8,1.8h0c-1,0 -1.8,-0.8 -1.8,-1.8v-7.4C64,27.8 64.8,27 65.7,27z" android:fillColor="#FF38BDF8" />
-        <path android:pathData="M54,37h12c2.8,0 5,2.2 5,5v23c0,2.8 -2.2,5 -5,5H54c-2.8,0 -5,-2.2 -5,-5V42C49,39.2 51.2,37 54,37z" android:fillColor="#FF0B2948" android:strokeWidth="2.8" android:strokeColor="#FF38BDF8" />
-        <path android:pathData="M54,45h12M54,50h12M54,55h12" android:strokeWidth="2.2" android:strokeColor="#FF22D3EE" android:strokeLineCap="round" />
-    </group>
-    <path android:pathData="M24,54h18c2.8,0 5,2.2 5,5v11c0,2.8 -2.2,5 -5,5h-9l-6,5v-5h-3c-2.8,0 -5,-2.2 -5,-5V59c0,-2.8 2.2,-5 5,-5z" android:fillColor="#FF071B34" android:strokeWidth="2.8" android:strokeColor="#FF38BDF8" android:strokeLineJoin="round" />
-    <path android:pathData="M12,62Q24,62 32,53T48,57T64,65T96,60" android:strokeWidth="3.2" android:strokeLineCap="round" android:fillColor="#00000000">
-        <aapt:attr name="android:strokeColor">
-            <gradient android:startX="12" android:startY="60" android:endX="96" android:endY="60" android:type="linear">
-                <item android:offset="0.0" android:color="#FF22D3EE" />
-                <item android:offset="1.0" android:color="#FF34D399" />
-            </gradient>
-        </aapt:attr>
-    </path>
-    <path android:pathData="M72,56L72,56c2.8,0 5,2.2 5,5v6c0,2.8 -2.2,5 -5,5h0c-2.8,0 -5,-2.2 -5,-5v-6C67,58.2 69.2,56 72,56z" android:fillColor="#FF22D3EE" />
-    <path android:pathData="M63,65A9,9 0 0,0 81,65" android:strokeWidth="2.6" android:strokeColor="#FF38BDF8" android:strokeLineCap="round" android:fillColor="#00000000" />
-    <path android:pathData="M72,74v6M67,80h10" android:strokeWidth="2.6" android:strokeColor="#FF38BDF8" android:strokeLineCap="round" />
-</vector>
-"""
-          with open(os.path.join(drawable_dir, "ic_airtalk_icon.xml"), "w", encoding="utf-8", newline="\n") as f:
-              f.write(xml_icon)
-          print("Applied pure Neon Vector XML icon: ic_airtalk_icon.xml")
-
-          with open("PROJECT_PATH.txt", "w") as out:
-              out.write(proj_dir)
-          EOF
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
-          java-version: '17'
-          distribution: 'temurin'
+          java-version: "17"
+          distribution: "temurin"
 
-      - name: Set up Gradle 8.7
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.7'
+          gradle-version: "8.7"
+
+      - name: Prepare project from ZIP or repo
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          EXTRACT_DIR="$RUNNER_TEMP/project_src"
+          rm -rf "$EXTRACT_DIR"
+          mkdir -p "$EXTRACT_DIR"
+
+          ZIP_PATH="$(find . -maxdepth 3 -type f -iname "*.zip" ! -path "./.git/*" | head -n 1 || true)"
+
+          if [ -n "$ZIP_PATH" ]; then
+            echo "Extracting ZIP: $ZIP_PATH"
+            unzip -oq "$ZIP_PATH" -d "$EXTRACT_DIR"
+            rm -rf "$EXTRACT_DIR/__MACOSX"
+            SCAN_DIR="$EXTRACT_DIR"
+          else
+            echo "No ZIP found, using repository files"
+            SCAN_DIR="$GITHUB_WORKSPACE"
+          fi
+
+          SETTINGS_PATH="$(find "$SCAN_DIR" -type f \( -name "settings.gradle.kts" -o -name "settings.gradle" \) ! -path "*/.git/*" ! -path "*/__MACOSX/*" | head -n 1 || true)"
+
+          if [ -z "$SETTINGS_PATH" ]; then
+            echo "ERROR: settings.gradle.kts not found"
+            exit 1
+          fi
+
+          PROJECT_ROOT="$(dirname "$SETTINGS_PATH")"
+          rm -f "$PROJECT_ROOT/local.properties"
+          echo "PROJECT_ROOT=$PROJECT_ROOT" >> "$GITHUB_ENV"
 
       - name: Build Debug APK
+        shell: bash
         run: |
-          PROJ_DIR=$(cat PROJECT_PATH.txt)
-          cd "$PROJ_DIR"
-          gradle assembleDebug --no-daemon > build_log.txt 2>&1 || {
-            echo "========== ASLI ERROR YAHAN HAI =========="
-            grep -E "FAILURE:|What went wrong:|e: |error:|Execution failed" -A 4 build_log.txt | head -n 45
+          set -euo pipefail
+          cd "$PROJECT_ROOT"
+          gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Collect APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          APK_FILE="$(find "$PROJECT_ROOT/app/build/outputs/apk/debug" -type f -name "*.apk" | head -n 1 || true)"
+          if [ -z "$APK_FILE" ]; then
+            echo "ERROR: APK not built"
             exit 1
-          }
+          fi
+          cp "$APK_FILE" "$GITHUB_WORKSPACE/dist/AirTalk-Local.apk"
+          ls -lh "$GITHUB_WORKSPACE/dist/AirTalk-Local.apk"
 
-      - name: Prepare APK Artifact
-        run: |
-          PROJ_DIR=$(cat PROJECT_PATH.txt)
-          cp "$PROJ_DIR/app/build/outputs/apk/debug/app-debug.apk" AirTalk-Local.apk
-
-      - name: Upload AirTalk-Local.apk
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: AirTalk-Local-APK
-          path: AirTalk-Local.apk
+          path: dist/AirTalk-Local.apk
           if-no-files-found: error
