@@ -13,7 +13,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract ZIP and Fix Project Structure
+      - name: Extract ZIP and Apply Neon XML Logo
         run: |
           python3 - << 'EOF'
           import os, re, zipfile, shutil
@@ -37,6 +37,7 @@ jobs:
           if not proj_dir:
               raise RuntimeError("settings.gradle.kts nahi mila! Apni project ZIP check karein.")
 
+          # Clean folder names with accidental spaces (e.g. 'drawable ' -> 'drawable')
           for dirpath, dirnames, filenames in os.walk(proj_dir, topdown=False):
               for d in dirnames:
                   stripped = d.strip()
@@ -52,6 +53,7 @@ jobs:
           if os.path.exists(lp):
               os.remove(lp)
 
+          # Clean accidental markdown fences or BOM
           for dirpath, _, filenames in os.walk(proj_dir):
               for fn in filenames:
                   if fn.endswith((".kt", ".kts", ".xml", ".properties")):
@@ -65,7 +67,7 @@ jobs:
                       with open(fp, "w", encoding="utf-8", newline="\n") as f:
                           f.write("\n".join(lines) + "\n")
 
-          # Fix AndroidManifest.xml icon reference (android:drawable/ic_airtalk_icon.png -> @drawable/ic_airtalk_icon)
+          # Fix AndroidManifest.xml icon reference to @drawable/ic_airtalk_icon
           manifest_path = os.path.join(proj_dir, "app", "src", "main", "AndroidManifest.xml")
           if os.path.exists(manifest_path):
               with open(manifest_path, "r", encoding="utf-8") as f:
@@ -73,53 +75,62 @@ jobs:
               m_text = re.sub(r'(?:@?android:)?@?drawable/ic_airtalk_icon(?:\.png|\.xml)?', '@drawable/ic_airtalk_icon', m_text)
               with open(manifest_path, "w", encoding="utf-8", newline="\n") as f:
                   f.write(m_text)
-              print("Fixed icon reference in AndroidManifest.xml")
 
-          res_dir = os.path.join(proj_dir, "app", "src", "main", "res")
-          drawable_dir = os.path.join(res_dir, "drawable")
+          # Replace any broken PNG icon with pure Neon Vector XML icon
+          drawable_dir = os.path.join(proj_dir, "app", "src", "main", "res", "drawable")
           os.makedirs(drawable_dir, exist_ok=True)
+          for old_icon in ["ic_airtalk_icon.png", "ic_airtalk_icon.jpg", "ic_airtalk_icon.jpeg", "ic_airtalk_icon.webp"]:
+              old_path = os.path.join(drawable_dir, old_icon)
+              if os.path.exists(old_path):
+                  os.remove(old_path)
 
-          has_png = False
-          if os.path.isdir(res_dir):
-              for dirpath, _, filenames in os.walk(res_dir):
-                  if "ic_airtalk_icon.png" in filenames:
-                      has_png = True
-                      if "ic_airtalk_icon.xml" in filenames:
-                          os.remove(os.path.join(dirpath, "ic_airtalk_icon.xml"))
-
-          if not has_png and not os.path.exists(os.path.join(drawable_dir, "ic_airtalk_icon.xml")):
-              with open(os.path.join(drawable_dir, "ic_airtalk_icon.xml"), "w", encoding="utf-8") as f:
-                  f.write('''<?xml version="1.0" encoding="utf-8"?>
+          xml_icon = """<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path android:fillColor="#0284C7" android:pathData="M0,0h108v108h-108z"/>
-    <path android:fillColor="#FFFFFF" android:pathData="M54,28c-14.36,0 -26,11.64 -26,26s11.64,26 26,26s26,-11.64 26,-26S68.36,28 54,28zM54,66c-6.63,0 -12,-5.37 -12,-12s5.37,-12 12,-12s12,5.37 12,12S60.63,66 54,66z"/>
-</vector>''')
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="0" android:startY="0" android:endX="108" android:endY="108" android:type="linear">
+                <item android:offset="0.0" android:color="#FF06122B" />
+                <item android:offset="0.5" android:color="#FF0A254D" />
+                <item android:offset="1.0" android:color="#FF041326" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M54,10A44,44 0 1,1 53.9,10Z" android:strokeWidth="1.5" android:strokeColor="#661D4ED8" android:fillColor="#00000000" />
+    <path android:pathData="M23,44A26,26 0 0,1 49,18" android:strokeWidth="3.2" android:strokeColor="#FF22D3EE" android:strokeLineCap="round" android:fillColor="#00000000" />
+    <path android:pathData="M29,44A20,20 0 0,1 49,24" android:strokeWidth="3.2" android:strokeColor="#FF38BDF8" android:strokeLineCap="round" android:fillColor="#00000000" />
+    <path android:pathData="M35,44A14,14 0 0,1 49,30" android:strokeWidth="3.2" android:strokeColor="#FF34D399" android:strokeLineCap="round" android:fillColor="#00000000" />
+    <path android:pathData="M47,39A3,3 0 1,1 46.9,39Z" android:fillColor="#FF22D3EE" />
+    <path android:pathData="M56,19h14c2.2,0 4,1.8 4,4v7c0,2.2 -1.8,4 -4,4h-7l-5,4v-4h-2c-2.2,0 -4,-1.8 -4,-4v-7c0,-2.2 1.8,-4 4,-4z" android:strokeWidth="2.6" android:strokeColor="#FF22D3EE" android:strokeLineJoin="round" android:fillColor="#00000000" />
+    <group android:pivotX="60" android:pivotY="54" android:rotation="14">
+        <path android:pathData="M65.7,27L65.7,27c1,0 1.8,0.8 1.8,1.8v7.4c0,1 -0.8,1.8 -1.8,1.8h0c-1,0 -1.8,-0.8 -1.8,-1.8v-7.4C64,27.8 64.8,27 65.7,27z" android:fillColor="#FF38BDF8" />
+        <path android:pathData="M54,37h12c2.8,0 5,2.2 5,5v23c0,2.8 -2.2,5 -5,5H54c-2.8,0 -5,-2.2 -5,-5V42C49,39.2 51.2,37 54,37z" android:fillColor="#FF0B2948" android:strokeWidth="2.8" android:strokeColor="#FF38BDF8" />
+        <path android:pathData="M54,45h12M54,50h12M54,55h12" android:strokeWidth="2.2" android:strokeColor="#FF22D3EE" android:strokeLineCap="round" />
+    </group>
+    <path android:pathData="M24,54h18c2.8,0 5,2.2 5,5v11c0,2.8 -2.2,5 -5,5h-9l-6,5v-5h-3c-2.8,0 -5,-2.2 -5,-5V59c0,-2.8 2.2,-5 5,-5z" android:fillColor="#FF071B34" android:strokeWidth="2.8" android:strokeColor="#FF38BDF8" android:strokeLineJoin="round" />
+    <path android:pathData="M12,62Q24,62 32,53T48,57T64,65T96,60" android:strokeWidth="3.2" android:strokeLineCap="round" android:fillColor="#00000000">
+        <aapt:attr name="android:strokeColor">
+            <gradient android:startX="12" android:startY="60" android:endX="96" android:endY="60" android:type="linear">
+                <item android:offset="0.0" android:color="#FF22D3EE" />
+                <item android:offset="1.0" android:color="#FF34D399" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M72,56L72,56c2.8,0 5,2.2 5,5v6c0,2.8 -2.2,5 -5,5h0c-2.8,0 -5,-2.2 -5,-5v-6C67,58.2 69.2,56 72,56z" android:fillColor="#FF22D3EE" />
+    <path android:pathData="M63,65A9,9 0 0,0 81,65" android:strokeWidth="2.6" android:strokeColor="#FF38BDF8" android:strokeLineCap="round" android:fillColor="#00000000" />
+    <path android:pathData="M72,74v6M67,80h10" android:strokeWidth="2.6" android:strokeColor="#FF38BDF8" android:strokeLineCap="round" />
+</vector>
+"""
+          with open(os.path.join(drawable_dir, "ic_airtalk_icon.xml"), "w", encoding="utf-8", newline="\n") as f:
+              f.write(xml_icon)
+          print("Applied pure Neon Vector XML icon: ic_airtalk_icon.xml")
 
           with open("PROJECT_PATH.txt", "w") as out:
               out.write(proj_dir)
-          EOF
-
-      - name: Install Pillow for Icon Verification
-        run: pip install --quiet pillow || true
-
-      - name: Re-verify PNG Icon with Pillow
-        run: |
-          PROJ_DIR=$(cat PROJECT_PATH.txt)
-          python3 - << EOF
-          import os
-          from PIL import Image
-          res_dir = os.path.join(r"$PROJ_DIR", "app", "src", "main", "res")
-          if os.path.isdir(res_dir):
-              for dirpath, _, filenames in os.walk(res_dir):
-                  for fn in filenames:
-                      if fn.lower().endswith(".png"):
-                          p = os.path.join(dirpath, fn)
-                          im = Image.open(p).convert("RGBA").resize((512, 512))
-                          im.save(p, "PNG")
           EOF
 
       - name: Set up JDK 17
