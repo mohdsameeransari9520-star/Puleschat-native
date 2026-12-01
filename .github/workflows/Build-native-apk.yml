@@ -1,110 +1,152 @@
 name: Build AirTalk Local APK
-​on:
-push:
-branches:
-- main
-- master
-workflow_dispatch:
-​jobs:
-build-apk:
-runs-on: ubuntu-latest
-​steps:
-- name: Checkout Repository
-uses: actions/checkout@v4
-​- name: Set up JDK 17
-uses: actions/setup-java@v4
-with:
-java-version: "17"
-distribution: "temurin"
-​- name: Setup Gradle 8.7
-uses: gradle/actions/setup-gradle@v4
-with:
-gradle-version: "8.7"
-​- name: Extract ZIP, Fix Drawable Folder & Convert Icon
-shell: bash
-run: |
-set -euo pipefail
-WORK_DIR="{RUNNER_TEMP}/airtalk_project"
-rm -rf "{WORK_DIR}"
-mkdir -p "${WORK_DIR}"
-​ZIP_FILE="(find . -maxdepth 3 -type f -iname "*.zip" ! -path "./.git/*" | head -n 1 || true)"
-if [ -n "{ZIP_FILE}" ]; then
-echo "Found ZIP file: {ZIP_FILE}"
-unzip -oq "{ZIP_FILE}" -d "{WORK_DIR}"
-rm -rf "{WORK_DIR}/__MACOSX"
-SEARCH_ROOT="{WORK_DIR}"
-else
-echo "No ZIP file found, using repository root"
-SEARCH_ROOT="{GITHUB_WORKSPACE}"
-fi
-​SETTINGS_FILE="(find "{SEARCH_ROOT}" -type f ( -name "settings.gradle.kts" -o -name "settings.gradle" ) ! -path "/.git/" ! -path "/__MACOSX/" | head -n 1 || true)"
-if [ -z "{SETTINGS_FILE}" ]; then
-echo "ERROR: settings.gradle.kts not found!"
-find "{SEARCH_ROOT}" -maxdepth 4 ! -path "/.git/"
-exit 1
-fi
-​PROJECT_DIR="(dirname "{SETTINGS_FILE}")"
-rm -f "${PROJECT_DIR}/local.properties"
-​# Fix trailing spaces in folder names (e.g. "drawable " -> "drawable") and convert custom icon to true PNG
-python3 - <<PY
-import pathlib, shutil, subprocess
-​proj = pathlib.Path(r"${PROJECT_DIR}")
-res_dir = proj / "app" / "src" / "main" / "res"
-clean_drawable = res_dir / "drawable"
-clean_drawable.mkdir(parents=True, exist_ok=True)
-​# Move any files out of folders with accidental trailing/leading spaces like "drawable "
-if res_dir.exists():
-for child in list(res_dir.iterdir()):
-if child.is_dir() and child.name != child.name.strip():
-target_dir = res_dir / child.name.strip()
-target_dir.mkdir(parents=True, exist_ok=True)
-for item in child.iterdir():
-shutil.move(str(item), str(target_dir / item.name))
-child.rmdir()
-print(f"Fixed spaced folder name: '{child.name}' -> '{target_dir.name}'")
-​# If a custom image (ic_airtalk_icon.png/jpg/webp) exists, convert to valid PNG and remove XML duplicate
-custom_imgs = list(clean_drawable.glob("ic_airtalk_icon.*"))
-raster_imgs = [p for p in custom_imgs if p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}]
-if raster_imgs:
-src_img = raster_imgs[0]
-out_png = clean_drawable / "ic_airtalk_icon.png"
-tmp_png = clean_drawable / "_tmp_icon.png"
-try:
-subprocess.run(["python3", "-m", "pip", "install", "-q", "Pillow"], check=False)
-from PIL import Image
-im = Image.open(src_img).convert("RGBA").resize((512, 512))
-im.save(tmp_png, format="PNG")
-if src_img != out_png and src_img.exists():
-src_img.unlink()
-shutil.move(str(tmp_png), str(out_png))
-print("Converted custom icon to valid 512x512 RGBA PNG:", out_png)
-except Exception as e:
-print("Pillow conversion skipped:", e)
-​xml_dup = clean_drawable / "ic_airtalk_icon.xml"
-if xml_dup.exists():
-xml_dup.unlink()
-print("Removed duplicate ic_airtalk_icon.xml")
-PY
-​echo "Detected Android project root: {PROJECT_DIR}"
-echo "PROJECT_DIR={PROJECT_DIR}" >> "${GITHUB_ENV}"
-​- name: Build Debug APK
-working-directory: ${{ env.PROJECT_DIR }}
-run: gradle assembleDebug --no-daemon --stacktrace
-​- name: Collect APK File
-shell: bash
-run: |
-set -euo pipefail
-mkdir -p "{GITHUB_WORKSPACE}/output_apk"
-APK_PATH="(find "{PROJECT_DIR}/app/build/outputs/apk/debug" -type f -name "*.apk" | head -n 1 || true)"
-if [ -z "{APK_PATH}" ]; then
-echo "ERROR: APK file not found after build!"
-exit 1
-fi
-cp "{APK_PATH}" "{GITHUB_WORKSPACE}/output_apk/AirTalk-Local.apk"
-ls -lh "${GITHUB_WORKSPACE}/output_apk/AirTalk-Local.apk"
-​- name: Upload APK Artifact
-uses: actions/upload-artifact@v4
-with:
-name: AirTalk-Local-APK
-path: output_apk/AirTalk-Local.apk
-if-no-files-found: error
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract ZIP and Fix Project Structure
+        run: |
+          python3 - << 'EOF'
+          import os, zipfile, shutil, subprocess
+
+          root = os.getcwd()
+
+          # 1. Extract any ZIP uploaded to root
+          for item in os.listdir(root):
+              if item.lower().endswith(".zip") and os.path.isfile(item):
+                  print(f"Extracting {item}...")
+                  with zipfile.ZipFile(item, "r") as zf:
+                      zf.extractall(root)
+
+          # 2. Locate settings.gradle.kts or settings.gradle
+          proj_dir = None
+          for dirpath, dirnames, filenames in os.walk(root):
+              if ".git" in dirpath or ".github" in dirpath:
+                  continue
+              if "settings.gradle.kts" in filenames or "settings.gradle" in filenames:
+                  proj_dir = dirpath
+                  break
+
+          if not proj_dir:
+              raise RuntimeError("settings.gradle.kts nahi mila! Apni project ZIP check karein.")
+
+          print(f"Project root found at: {proj_dir}")
+
+          # 3. Fix folder names with trailing spaces (e.g. 'drawable ' -> 'drawable')
+          for dirpath, dirnames, filenames in os.walk(proj_dir, topdown=False):
+              for d in dirnames:
+                  stripped = d.strip()
+                  if d != stripped and stripped:
+                      old_p = os.path.join(dirpath, d)
+                      new_p = os.path.join(dirpath, stripped)
+                      os.makedirs(new_p, exist_ok=True)
+                      for f in os.listdir(old_p):
+                          shutil.move(os.path.join(old_p, f), os.path.join(new_p, f))
+                      os.rmdir(old_p)
+                      print(f"Fixed folder name: '{d}' -> '{stripped}'")
+
+          # 4. Remove stale local.properties or build folders
+          lp = os.path.join(proj_dir, "local.properties")
+          if os.path.exists(lp):
+              os.remove(lp)
+
+          # 5. Clean accidental markdown fences or BOM in .kt/.kts/.xml files
+          for dirpath, _, filenames in os.walk(proj_dir):
+              for fn in filenames:
+                  if fn.endswith((".kt", ".kts", ".xml", ".properties")):
+                      fp = os.path.join(dirpath, fn)
+                      with open(fp, "r", encoding="utf-8-sig", errors="ignore") as f:
+                          lines = f.read().splitlines()
+                      while lines and lines[0].strip().startswith("```"):
+                          lines.pop(0)
+                      while lines and lines[-1].strip().startswith("```"):
+                          lines.pop()
+                      with open(fp, "w", encoding="utf-8", newline="\n") as f:
+                          f.write("\n".join(lines) + "\n")
+
+          # 6. Fix icon format (convert WebP/JPEG renamed as .png into real PNG & remove duplicate xml)
+          res_dir = os.path.join(proj_dir, "app", "src", "main", "res")
+          if os.path.isdir(res_dir):
+              for dirpath, _, filenames in os.walk(res_dir):
+                  if "ic_airtalk_icon.png" in filenames and "ic_airtalk_icon.xml" in filenames:
+                      os.remove(os.path.join(dirpath, "ic_airtalk_icon.xml"))
+                      print("Removed duplicate ic_airtalk_icon.xml")
+                  for fn in filenames:
+                      if fn.lower().endswith(".png"):
+                          img_path = os.path.join(dirpath, fn)
+                          tmp_png = img_path + ".fixed.png"
+                          try:
+                              subprocess.run(["python3", "-c", f"""
+          from PIL import Image
+          im = Image.open(r'{img_path}').convert('RGBA')
+          im = im.resize((512, 512))
+          im.save(r'{tmp_png}', 'PNG')
+          """], check=True)
+                              os.replace(tmp_png, img_path)
+                              print(f"Verified/converted valid PNG: {fn}")
+                          except Exception as e:
+                              if os.path.exists(tmp_png):
+                                  os.remove(tmp_png)
+                              print(f"Image check skipped for {fn}: {e}")
+
+          with open("PROJECT_PATH.txt", "w") as out:
+              out.write(proj_dir)
+          EOF
+
+      - name: Install Pillow for Icon Verification
+        run: pip install --quiet pillow || true
+
+      - name: Re-verify PNG Icon with Pillow
+        run: |
+          PROJ_DIR=$(cat PROJECT_PATH.txt)
+          python3 - << EOF
+          import os
+          from PIL import Image
+          res_dir = os.path.join(r"$PROJ_DIR", "app", "src", "main", "res")
+          if os.path.isdir(res_dir):
+              for dirpath, _, filenames in os.walk(res_dir):
+                  for fn in filenames:
+                      if fn.lower().endswith(".png"):
+                          p = os.path.join(dirpath, fn)
+                          im = Image.open(p).convert("RGBA").resize((512, 512))
+                          im.save(p, "PNG")
+                          print("Converted to true 512x512 PNG:", p)
+          EOF
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build Debug APK
+        run: |
+          PROJ_DIR=$(cat PROJECT_PATH.txt)
+          cd "$PROJ_DIR"
+          gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Prepare APK Artifact
+        run: |
+          PROJ_DIR=$(cat PROJECT_PATH.txt)
+          cp "$PROJ_DIR/app/build/outputs/apk/debug/app-debug.apk" AirTalk-Local.apk
+
+      - name: Upload AirTalk-Local.apk
+        uses: actions/upload-artifact@v4
+        with:
+          name: AirTalk-Local-APK
+          path: AirTalk-Local.apk
+          if-no-files-found: error
