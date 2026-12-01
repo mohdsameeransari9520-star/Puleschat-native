@@ -1,79 +1,110 @@
 name: Build AirTalk Local APK
-
-on:
-  push:
-    branches:
-      - main
-      - master
-  workflow_dispatch:
-
-jobs:
-  build-apk:
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
-        with:
-          java-version: "17"
-          distribution: "temurin"
-
-      - name: Setup Gradle 8.7
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.7"
-
-      - name: Extract ZIP and Locate Project
-        shell: bash
-        run: |
-          set -euo pipefail
-          WORK_DIR="${RUNNER_TEMP}/airtalk_project"
-          rm -rf "${WORK_DIR}"
-          mkdir -p "${WORK_DIR}"
-          ZIP_FILE="$(find . -maxdepth 3 -type f -iname "*.zip" ! -path "./.git/*" | head -n 1 || true)"
-          if [ -n "${ZIP_FILE}" ]; then
-            echo "Found ZIP file: ${ZIP_FILE}"
-            unzip -oq "${ZIP_FILE}" -d "${WORK_DIR}"
-            rm -rf "${WORK_DIR}/__MACOSX"
-            SEARCH_ROOT="${WORK_DIR}"
-          else
-            echo "No ZIP file found, using repository root"
-            SEARCH_ROOT="${GITHUB_WORKSPACE}"
-          fi
-          SETTINGS_FILE="$(find "${SEARCH_ROOT}" -type f \( -name "settings.gradle.kts" -o -name "settings.gradle" \) ! -path "*/.git/*" ! -path "*/__MACOSX/*" | head -n 1 || true)"
-          if [ -z "${SETTINGS_FILE}" ]; then
-            echo "ERROR: settings.gradle.kts not found!"
-            find "${SEARCH_ROOT}" -maxdepth 4 ! -path "*/.git/*"
-            exit 1
-          fi
-          PROJECT_DIR="$(dirname "${SETTINGS_FILE}")"
-          rm -f "${PROJECT_DIR}/local.properties"
-          echo "Detected Android project root: ${PROJECT_DIR}"
-          echo "PROJECT_DIR=${PROJECT_DIR}" >> "${GITHUB_ENV}"
-
-      - name: Build Debug APK
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: gradle assembleDebug --no-daemon --stacktrace
-
-      - name: Collect APK File
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p "${GITHUB_WORKSPACE}/output_apk"
-          APK_PATH="$(find "${PROJECT_DIR}/app/build/outputs/apk/debug" -type f -name "*.apk" | head -n 1 || true)"
-          if [ -z "${APK_PATH}" ]; then
-            echo "ERROR: APK file not found after build!"
-            exit 1
-          fi
-          cp "${APK_PATH}" "${GITHUB_WORKSPACE}/output_apk/AirTalk-Local.apk"
-          ls -lh "${GITHUB_WORKSPACE}/output_apk/AirTalk-Local.apk"
-
-      - name: Upload APK Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: AirTalk-Local-APK
-          path: output_apk/AirTalk-Local.apk
-          if-no-files-found: error
+​on:
+push:
+branches:
+- main
+- master
+workflow_dispatch:
+​jobs:
+build-apk:
+runs-on: ubuntu-latest
+​steps:
+- name: Checkout Repository
+uses: actions/checkout@v4
+​- name: Set up JDK 17
+uses: actions/setup-java@v4
+with:
+java-version: "17"
+distribution: "temurin"
+​- name: Setup Gradle 8.7
+uses: gradle/actions/setup-gradle@v4
+with:
+gradle-version: "8.7"
+​- name: Extract ZIP, Fix Drawable Folder & Convert Icon
+shell: bash
+run: |
+set -euo pipefail
+WORK_DIR="{RUNNER_TEMP}/airtalk_project"
+rm -rf "{WORK_DIR}"
+mkdir -p "${WORK_DIR}"
+​ZIP_FILE="(find . -maxdepth 3 -type f -iname "*.zip" ! -path "./.git/*" | head -n 1 || true)"
+if [ -n "{ZIP_FILE}" ]; then
+echo "Found ZIP file: {ZIP_FILE}"
+unzip -oq "{ZIP_FILE}" -d "{WORK_DIR}"
+rm -rf "{WORK_DIR}/__MACOSX"
+SEARCH_ROOT="{WORK_DIR}"
+else
+echo "No ZIP file found, using repository root"
+SEARCH_ROOT="{GITHUB_WORKSPACE}"
+fi
+​SETTINGS_FILE="(find "{SEARCH_ROOT}" -type f ( -name "settings.gradle.kts" -o -name "settings.gradle" ) ! -path "/.git/" ! -path "/__MACOSX/" | head -n 1 || true)"
+if [ -z "{SETTINGS_FILE}" ]; then
+echo "ERROR: settings.gradle.kts not found!"
+find "{SEARCH_ROOT}" -maxdepth 4 ! -path "/.git/"
+exit 1
+fi
+​PROJECT_DIR="(dirname "{SETTINGS_FILE}")"
+rm -f "${PROJECT_DIR}/local.properties"
+​# Fix trailing spaces in folder names (e.g. "drawable " -> "drawable") and convert custom icon to true PNG
+python3 - <<PY
+import pathlib, shutil, subprocess
+​proj = pathlib.Path(r"${PROJECT_DIR}")
+res_dir = proj / "app" / "src" / "main" / "res"
+clean_drawable = res_dir / "drawable"
+clean_drawable.mkdir(parents=True, exist_ok=True)
+​# Move any files out of folders with accidental trailing/leading spaces like "drawable "
+if res_dir.exists():
+for child in list(res_dir.iterdir()):
+if child.is_dir() and child.name != child.name.strip():
+target_dir = res_dir / child.name.strip()
+target_dir.mkdir(parents=True, exist_ok=True)
+for item in child.iterdir():
+shutil.move(str(item), str(target_dir / item.name))
+child.rmdir()
+print(f"Fixed spaced folder name: '{child.name}' -> '{target_dir.name}'")
+​# If a custom image (ic_airtalk_icon.png/jpg/webp) exists, convert to valid PNG and remove XML duplicate
+custom_imgs = list(clean_drawable.glob("ic_airtalk_icon.*"))
+raster_imgs = [p for p in custom_imgs if p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}]
+if raster_imgs:
+src_img = raster_imgs[0]
+out_png = clean_drawable / "ic_airtalk_icon.png"
+tmp_png = clean_drawable / "_tmp_icon.png"
+try:
+subprocess.run(["python3", "-m", "pip", "install", "-q", "Pillow"], check=False)
+from PIL import Image
+im = Image.open(src_img).convert("RGBA").resize((512, 512))
+im.save(tmp_png, format="PNG")
+if src_img != out_png and src_img.exists():
+src_img.unlink()
+shutil.move(str(tmp_png), str(out_png))
+print("Converted custom icon to valid 512x512 RGBA PNG:", out_png)
+except Exception as e:
+print("Pillow conversion skipped:", e)
+​xml_dup = clean_drawable / "ic_airtalk_icon.xml"
+if xml_dup.exists():
+xml_dup.unlink()
+print("Removed duplicate ic_airtalk_icon.xml")
+PY
+​echo "Detected Android project root: {PROJECT_DIR}"
+echo "PROJECT_DIR={PROJECT_DIR}" >> "${GITHUB_ENV}"
+​- name: Build Debug APK
+working-directory: ${{ env.PROJECT_DIR }}
+run: gradle assembleDebug --no-daemon --stacktrace
+​- name: Collect APK File
+shell: bash
+run: |
+set -euo pipefail
+mkdir -p "{GITHUB_WORKSPACE}/output_apk"
+APK_PATH="(find "{PROJECT_DIR}/app/build/outputs/apk/debug" -type f -name "*.apk" | head -n 1 || true)"
+if [ -z "{APK_PATH}" ]; then
+echo "ERROR: APK file not found after build!"
+exit 1
+fi
+cp "{APK_PATH}" "{GITHUB_WORKSPACE}/output_apk/AirTalk-Local.apk"
+ls -lh "${GITHUB_WORKSPACE}/output_apk/AirTalk-Local.apk"
+​- name: Upload APK Artifact
+uses: actions/upload-artifact@v4
+with:
+name: AirTalk-Local-APK
+path: output_apk/AirTalk-Local.apk
+if-no-files-found: error
